@@ -1,8 +1,14 @@
-# Serviço Gemini protegido para o Documentador de Sistemas
+# Serviço de IA protegido para o Documentador de Sistemas
 
 Este serviço recebe imagens do aplicativo, monta o prompt de documentação e chama o Gemini. A chave Gemini fica no servidor, nunca no `.exe`. Cada destinatário usa um código de acesso diferente. Os códigos não ficam gravados no aplicativo; o servidor guarda apenas seus hashes SHA-256.
 
 O código está pronto para hospedar no Google Cloud Run, que fornece um endereço HTTPS sem manter um computador próprio ligado. **Ainda é necessário criar/configurar o projeto Google Cloud e publicar o serviço.** O serviço não funciona para outros computadores antes dessa publicação.
+
+## Claude ou Gemini
+
+Com `ANTHROPIC_API_KEY` definida (ou `DOCUMENTADOR_IA=claude`), o serviço descreve cada captura com o **Claude** pelo SDK oficial `@anthropic-ai/sdk`, modelo `claude-opus-5-5` (altere com `CLAUDE_MODEL`), esforço médio e *fallback* automático quando um classificador de segurança recusa uma tela. Sem essa variável, o serviço continua usando o Gemini com `GEMINI_API_KEY` e `GEMINI_MODEL`.
+
+Para publicar com o Claude, crie o segredo `documentador-claude-key` com a chave da Anthropic e troque, no comando abaixo, `--set-secrets GEMINI_API_KEY=documentador-gemini-key:1` por `--set-secrets ANTHROPIC_API_KEY=documentador-claude-key:1` e `GEMINI_MODEL=...` por `DOCUMENTADOR_IA=claude`.
 
 ## Preparação
 

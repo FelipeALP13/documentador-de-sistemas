@@ -21,9 +21,9 @@
       <p class="hint">Cada varredura cria uma subpasta em <code>artifacts</code>. O manual é salvo na mesma subpasta das imagens.</p>
     </section>
     <section>
-      <h2>3. Serviço Gemini da sua equipe</h2>
+      <h2>3. Serviço de IA (Claude ou Gemini)</h2>
       <div class="grid"><label>Endereço do serviço<input id="serviceUrl" type="url" placeholder="https://seu-servico.run.app" autocomplete="url"></label><label>Código de acesso<input id="accessCode" type="password" autocomplete="off" placeholder="Fornecido pelo responsável"></label></div>
-      <p class="hint">A chave Gemini fica somente no serviço da equipe. As imagens são enviadas a ele apenas quando você inicia a geração. O processamento pode demorar e ser retomado após interrupção.</p>
+      <p class="hint">A chave da IA fica somente no serviço (proxy), nunca neste aplicativo. As imagens são enviadas a ele apenas quando você inicia a geração. O processamento pode demorar e ser retomado após interrupção.</p>
     </section>
     <div class="actions"><button id="scan" type="button">Iniciar varredura</button><button id="check" type="button" class="secondary">Conferir imagens</button><button id="generate" type="button" class="secondary">Gerar ou retomar manual</button></div>
     <section class="progress"><div class="progress-title"><h2>Andamento</h2><span id="status">Pronto</span></div><div id="log" role="log" aria-live="polite"></div></section>

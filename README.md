@@ -63,17 +63,23 @@ Abre um ERP fictício em `http://127.0.0.1:4173` (usuário `demo`, senha `demo12
 
 A chave Gemini permanece somente no serviço proxy e nunca é incorporada ao executável. Consulte [proxy/README.md](proxy/README.md) para configurar o serviço e fornecer ao aplicativo apenas o endereço HTTPS e um código de acesso.
 
-Para uso somente no seu computador, o proxy também pode rodar localmente (o aplicativo aceita `http://localhost`):
+### Claude ou Gemini
+
+O serviço usa o **Claude** (modelo `claude-opus-5-5`) quando `ANTHROPIC_API_KEY` está definida, ou quando `DOCUMENTADOR_IA=claude`; caso contrário usa o Gemini. Outro modelo do Claude pode ser escolhido com `CLAUDE_MODEL`.
+
+### Testar no seu computador, sem Cloud Run
+
+Em um terminal, defina a chave e inicie o serviço local:
 
 ```powershell
-cd proxy; node gerar-codigo.js
+$env:ANTHROPIC_API_KEY="sua-chave"
 ```
 
 ```powershell
-$env:GEMINI_API_KEY="sua-chave"; $env:DOCUMENTADOR_PROXY_TOKEN_HASHES="hash-exibido"; node server.js
+npm run proxy:local
 ```
 
-No aplicativo, informe `http://localhost:8080` como endereço do serviço e o código exibido por `gerar-codigo.js`.
+O terminal mostra o **endereço** (`http://localhost:8080`) e um **código de acesso** temporário. Informe os dois na seção 3 do aplicativo e clique em **Gerar ou retomar manual**. A chave fica apenas nesse terminal.
 
 ## Privacidade
 

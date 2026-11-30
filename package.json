@@ -6,6 +6,7 @@
   "scripts": {
     "test": "node --test --test-concurrency=1 manual.test.js manual-render.test.js proxy-integration.test.js crawler.test.js",
     "demo": "node scripts/demo-sistema.js",
+    "proxy:local": "npm install --prefix proxy --no-audit --no-fund --silent && node scripts/proxy-local.js",
     "manual": "node gerar-manual.js",
     "scan": "node varredura-completa.js",
     "desktop:start": "electron .",

@@ -97,10 +97,73 @@ function validateContext(context) {
   };
 }
 
-function createHandler(config, googleFetch = fetch) {
-  if (!config.apiKey || !/^[A-Za-z0-9._-]+$/.test(config.model || '')) throw new Error('Configure GEMINI_API_KEY e GEMINI_MODEL no servidor.');
+async function describeWithGemini(config, body, googleFetch) {
+  const upstream = await googleFetch(`https://generativelanguage.googleapis.com/v1beta/models/${config.model}:generateContent`, {
+    method: 'POST',
+    headers: { 'x-goog-api-key': config.apiKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ contents: [{ parts: [
+      { text: promptFor(body.relative, body.context) },
+      { inlineData: { mimeType: body.mimeType, data: body.data } },
+    ] }] }),
+    signal: AbortSignal.timeout(75000),
+  });
+  if (!upstream.ok) throw httpError(upstream.status === 429 ? 429 : 502, `Gemini indisponível (HTTP ${upstream.status}).`);
+  const result = await upstream.json();
+  const candidate = result.candidates?.[0];
+  const text = candidate?.content?.parts?.map(part => part.text || '').join('').trim();
+  if (candidate?.finishReason !== 'STOP' || !text) throw httpError(502, 'O Gemini não concluiu a resposta.');
+  return text;
+}
+
+async function describeWithClaude(config, body, client) {
+  const Anthropic = anthropicSdk();
+  let response;
+  try {
+    response = await client.beta.messages.create({
+      model: config.model,
+      max_tokens: 16000,
+      // Descrever uma tela é uma tarefa de leitura; esforço médio equilibra qualidade e custo.
+      output_config: { effort: 'medium' },
+      // Se um classificador de segurança recusar a tela, outro modelo tenta na mesma chamada.
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+      messages: [{ role: 'user', content: [
+        { type: 'image', source: { type: 'base64', media_type: body.mimeType, data: body.data } },
+        { type: 'text', text: promptFor(body.relative, body.context) },
+      ] }],
+    }, { timeout: 110000, maxRetries: 1 });
+  } catch (error) {
+    if (error instanceof Anthropic.RateLimitError) throw httpError(429, 'Limite de uso do Claude atingido. Tente novamente em instantes.');
+    if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) throw httpError(502, 'A chave do Claude configurada no serviço foi recusada.');
+    if (error instanceof Anthropic.BadRequestError) throw httpError(502, 'O Claude recusou o formato da requisição.');
+    if (error instanceof Anthropic.APIError) throw httpError(error.status >= 500 ? 503 : 502, `Claude indisponível (HTTP ${error.status || 'rede'}).`);
+    throw error;
+  }
+  if (response.stop_reason === 'refusal') throw httpError(502, 'O Claude não descreveu esta tela por uma restrição de segurança.');
+  if (response.stop_reason !== 'end_turn') throw httpError(502, `O Claude não concluiu a resposta (${response.stop_reason}).`);
+  const text = response.content.filter(block => block.type === 'text').map(block => block.text).join('').trim();
+  if (!text) throw httpError(502, 'O Claude retornou texto vazio.');
+  return text;
+}
+
+function httpError(status, message) {
+  return Object.assign(new Error(message), { status, exposed: true });
+}
+
+// Carregado só quando o provedor é o Claude, para o modo Gemini não exigir o pacote.
+function anthropicSdk() {
+  const sdk = require('@anthropic-ai/sdk');
+  return sdk.default || sdk;
+}
+
+function createHandler(config, googleFetch = fetch, anthropicClient = null) {
+  const provider = config.provider === 'claude' ? 'claude' : 'gemini';
+  if (!/^[A-Za-z0-9._-]+$/.test(config.model || '')) throw new Error('Configure o modelo de IA no servidor.');
+  if (provider === 'gemini' && !config.apiKey) throw new Error('Configure GEMINI_API_KEY no servidor ou use DOCUMENTADOR_IA=claude.');
   if (!Array.isArray(config.tokenHashes) || !config.tokenHashes.length
     || config.tokenHashes.some(hash => !/^[a-f0-9]{64}$/.test(hash))) throw new Error('Configure DOCUMENTADOR_PROXY_TOKEN_HASHES no servidor.');
+  // O cliente lê ANTHROPIC_API_KEY (ou o login do "ant") somente neste processo.
+  const claude = provider === 'claude' ? anthropicClient || new (anthropicSdk())() : null;
   const usage = new Map();
   let active = 0;
 
@@ -110,7 +173,7 @@ function createHandler(config, googleFetch = fetch) {
       if (!['/v1/info', '/v1/generate'].includes(req.url)) return send(res, 404, { error: 'Rota não encontrada.' });
       const hash = authorized(req.headers.authorization, config.tokenHashes);
       if (!hash) return send(res, 401, { error: 'Código de acesso inválido.' });
-      if (req.method === 'GET' && req.url === '/v1/info') return send(res, 200, { model: config.model, promptVersion: PROMPT_VERSION });
+      if (req.method === 'GET' && req.url === '/v1/info') return send(res, 200, { provider, model: config.model, promptVersion: PROMPT_VERSION });
       if (req.method !== 'POST' || req.url !== '/v1/generate') return send(res, 405, { error: 'Método não permitido.' });
 
       const body = validateImage(await readJson(req));
@@ -123,33 +186,23 @@ function createHandler(config, googleFetch = fetch) {
       }
       current.hourly++; current.daily++; usage.set(hash, current); active++;
       try {
-        const upstream = await googleFetch(`https://generativelanguage.googleapis.com/v1beta/models/${config.model}:generateContent`, {
-          method: 'POST',
-          headers: { 'x-goog-api-key': config.apiKey, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ contents: [{ parts: [
-            { text: promptFor(body.relative, body.context) },
-            { inlineData: { mimeType: body.mimeType, data: body.data } },
-          ] }] }),
-          signal: AbortSignal.timeout(75000),
-        });
-        if (!upstream.ok) return send(res, upstream.status, { error: `Gemini indisponível (HTTP ${upstream.status}).` });
-        const result = await upstream.json();
-        const candidate = result.candidates?.[0];
-        const text = candidate?.content?.parts?.map(part => part.text || '').join('').trim();
-        if (candidate?.finishReason !== 'STOP' || !text) return send(res, 502, { error: 'O Gemini não concluiu a resposta.' });
+        const text = provider === 'claude' ? await describeWithClaude(config, body, claude) : await describeWithGemini(config, body, googleFetch);
         return send(res, 200, { text });
       } finally { active--; }
     } catch (error) {
       const status = Number(error.status) || 502;
-      return send(res, status >= 400 && status < 500 ? status : 502, { error: status >= 400 && status < 500 ? error.message : 'Falha no serviço Gemini.' });
+      const message = error.exposed || (status >= 400 && status < 500) ? error.message : 'Falha no serviço de IA.';
+      return send(res, status >= 400 && status < 600 ? status : 502, { error: message });
     }
   };
 }
 
 function configurationFromEnv(env = process.env) {
+  const provider = String(env.DOCUMENTADOR_IA || (env.ANTHROPIC_API_KEY ? 'claude' : 'gemini')).trim().toLowerCase();
   return {
-    apiKey: env.GEMINI_API_KEY,
-    model: env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
+    provider,
+    apiKey: provider === 'gemini' ? env.GEMINI_API_KEY : undefined,
+    model: provider === 'claude' ? env.CLAUDE_MODEL || 'claude-opus-5-5' : env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
     tokenHashes: String(env.DOCUMENTADOR_PROXY_TOKEN_HASHES || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean),
   };
 }
@@ -157,7 +210,7 @@ function configurationFromEnv(env = process.env) {
 if (require.main === module) {
   try {
     const server = http.createServer(createHandler(configurationFromEnv()));
-    server.listen(Number(process.env.PORT || 8080), '0.0.0.0', () => console.log('Serviço Gemini pronto.'));
+    server.listen(Number(process.env.PORT || 8080), '0.0.0.0', () => console.log(`Serviço de IA pronto (${configurationFromEnv().provider}).`));
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }
 

@@ -39,10 +39,12 @@ test('serviço usa a chave apenas no servidor e gera o manual pelo cliente', asy
     assert.doesNotMatch(manual, /server-only-key/);
     assert.equal(upstreamRequest.headers['x-goog-api-key'], 'server-only-key');
     assert.equal(JSON.parse(upstreamRequest.body).contents[0].parts[1].inlineData.mimeType, 'image/jpeg');
+    assert.match(JSON.parse(upstreamRequest.body).contents[0].parts[0].text, /Caminho no menu: "Modulo > geral"/);
+    assert.ok(fs.existsSync(path.join(run, 'MANUAL_FINAL.html')));
   } finally {
     await new Promise(resolve => server.close(resolve));
     for (const name of ['geral.jpg']) fs.unlinkSync(path.join(folder, name));
-    for (const name of ['MANUAL_FINAL.md', 'manual-progresso.json']) fs.unlinkSync(path.join(run, name));
+    for (const name of ['MANUAL_FINAL.md', 'MANUAL_FINAL.html', 'manual-progresso.json']) fs.unlinkSync(path.join(run, name));
     fs.rmdirSync(folder); fs.rmdirSync(run); fs.rmdirSync(path.join(root, 'artifacts')); fs.rmdirSync(root);
   }
 });

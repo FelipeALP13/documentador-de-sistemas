@@ -35,7 +35,7 @@ async function createProxyClient(address, accessCode, fetchImpl = fetch) {
   }
 
   const info = await request('/v1/info');
-  if (!/^[a-zA-Z0-9._-]+$/.test(info.model || '') || info.promptVersion !== 1) {
+  if (!/^[a-zA-Z0-9._-]+$/.test(info.model || '') || info.promptVersion !== 2) {
     throw new Error('O serviço Gemini está em uma versão incompatível com este aplicativo.');
   }
   return {
@@ -43,7 +43,7 @@ async function createProxyClient(address, accessCode, fetchImpl = fetch) {
     async generateImage(image) {
       const data = fs.readFileSync(image.file).toString('base64');
       const mimeType = path.extname(image.file).toLowerCase() === '.png' ? 'image/png' : 'image/jpeg';
-      const result = await request('/v1/generate', { relative: image.relative, mimeType, data });
+      const result = await request('/v1/generate', { relative: image.relative, mimeType, data, context: image.context });
       if (typeof result.text !== 'string' || !result.text.trim()) throw new Error('O serviço Gemini retornou texto vazio.');
       return result.text.trim();
     },

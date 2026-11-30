@@ -130,7 +130,10 @@ async function activateForm(page, descriptor) {
       // etapa intermediária terminar e continue aguardando a próxima navegação.
       if (transientLoaderNavigation(request.url())) return route.fallback();
       navigation = { url: request.url(), method: request.method().toUpperCase() };
-      return route.abort();
+      // HTTP 204 cancela a navegação mantendo a tela atual. Um abort() deixaria
+      // o frame em chrome-error://, e o Chrome recarregaria sozinho o formulário
+      // na aba principal, contaminando a captura do próximo menu.
+      return route.fulfill({ status: 204, body: '' });
     }
     return route.fallback();
   };
@@ -143,6 +146,7 @@ async function activateForm(page, descriptor) {
     await page.unroute('**/*', intercept);
     context.off('page', onPage);
   }
+  if (page.url().startsWith('chrome-error://')) await page.goBack({ waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
   if (popup) { await popup.waitForLoadState('domcontentloaded', { timeout: 30000 }).catch(() => {}); return popup; }
   if (!navigation) return page;
   if (navigation.method !== 'GET') throw Object.assign(new Error('A tela nova exige o reenvio de dados; a navegação foi bloqueada pelo modo somente leitura.'), { code: 'FORM_NAVIGATION_BLOCKED', recoverable: true });

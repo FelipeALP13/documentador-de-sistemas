@@ -104,8 +104,9 @@ app.whenReady().then(() => {
     const proxy = await createProxyClient(input?.serviceUrl, input?.accessCode);
     const config = { apiKey: '', model: proxy.info.model, intervalMs: 15000, timeoutMs: 90000, attempts: 4 };
     sendLog('Iniciando a geração. O progresso é salvo após cada imagem.');
-    await generate([], { artifactsRoot: artifactsRoot(input.folder), config, generateImage: proxy.generateImage, log: sendLog });
-    return true;
+    const result = await generate([], { artifactsRoot: artifactsRoot(input.folder), config, generateImage: proxy.generateImage, log: sendLog });
+    if (result.htmlFile) sendLog('Abra o arquivo MANUAL_FINAL.html no navegador para revisar; use Imprimir > Salvar como PDF para enviar à empresa.');
+    return result;
   }, [input?.accessCode]));
 
   createWindow();

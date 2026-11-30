@@ -923,3 +923,25 @@ test('abas e botões atrás de uma janela modal não são explorados', async () 
   assert.deepEqual((await contentControls(page, 'tab')).map(item => item.name), ['Dados da ficha']);
   assert.deepEqual(await contentControls(page, 'new'), []);
 });
+
+test('Novo que navega por GET não deixa a aba principal em erro nem contamina o próximo menu', async () => {
+  const demo = require('./scripts/demo-sistema').server();
+  await new Promise(resolve => demo.listen(0, '127.0.0.1', resolve));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'documentador-demo-'));
+  try {
+    const result = await scan({ credentials: { SISTEMA_URL: `http://127.0.0.1:${demo.address().port}/`, SISTEMA_USER: 'demo', SISTEMA_PASS: 'demo123' }, artifactsRoot: root, log() {} });
+    const manifest = JSON.parse(fs.readFileSync(path.join(result.out, 'scan-manifest.json'), 'utf8'));
+    const labels = manifest.records.map(record => record.label);
+    assert.equal(result.status, 'complete');
+    // "Financeiro" só agrupa submenus; antes da correção ele recebia a captura do formulário anterior.
+    assert.ok(!labels.some(label => /^Financeiro(?: > (?:Endereço|Observações))?$/.test(label)), labels.join(' | '));
+    for (const module of ['Cadastros > Clientes', 'Cadastros > Produtos', 'Financeiro > Contas a receber']) {
+      assert.ok(labels.includes(module) && labels.includes(`${module} > Novo`) && labels.includes(`${module} > Novo > Endereço`), module);
+    }
+    const contas = manifest.records.find(record => record.label === 'Financeiro > Contas a receber');
+    assert.deepEqual(contas.heading, ['Contas a receber']);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    await new Promise(resolve => demo.close(resolve));
+  }
+});

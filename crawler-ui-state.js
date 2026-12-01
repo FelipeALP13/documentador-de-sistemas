@@ -67,9 +67,9 @@ function prerequisite(dialog) {
     && !/deseja|certeza|confirmar|excluir|deletar|remover|salvar|gravar|enviar|publicar|pagar|cancelar|encerrar|inativar|suspender|aprovar|reprovar/.test(text);
 }
 
-async function waitForInterface(page, { timeout = 30000, quietMs = 650, allowForms = false, onNotice = () => {}, failureCheck = () => null } = {}) {
+async function waitForInterface(page, { timeout = 30000, quietMs = 650, allowForms = false, onNotice = () => {}, failureCheck = () => null, stalledFailureCheck = () => null, stalledMs = 8000 } = {}) {
   const deadline = Date.now() + timeout;
-  let clearSince = 0;
+  let clearSince = 0, pendingSince = 0;
   while (Date.now() < deadline) {
     let pending = false;
     for (const frame of page.frames()) {
@@ -97,8 +97,17 @@ async function waitForInterface(page, { timeout = 30000, quietMs = 650, allowFor
     }
     const networkFailure = failureCheck();
     if (networkFailure) throw networkFailure;
-    if (pending) clearSince = 0;
-    else {
+    if (pending) {
+      clearSince = 0;
+      pendingSince ||= Date.now();
+      // Um carregamento que não termina depois de uma resposta HTTP de erro da
+      // própria ação não vai se resolver esperando o prazo inteiro.
+      if (Date.now() - pendingSince >= stalledMs) {
+        const stalled = stalledFailureCheck(page);
+        if (stalled) throw Object.assign(stalled, { recoverable: true, message: `${stalled.message} A tela ficou presa no carregamento.` });
+      }
+    } else {
+      pendingSince = 0;
       clearSince ||= Date.now();
       if (Date.now() - clearSince >= quietMs) return;
     }

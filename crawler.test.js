@@ -112,6 +112,8 @@ before(async () => {
       '/http-login': modern.replace('/modern-home','/http-home'),
       '/http-home': `<nav><a href="#" onclick="fetch('/missing.jsp?token=nao-registrar')">Solicitado</a><a href="/http-good">Consulta</a></nav><main>Início</main>`,
       '/http-good': `<main>Consulta disponível</main>`,
+      '/external-login': modern.replace('/modern-home','/external-home'),
+      '/external-home': `<nav><a href="#" onclick="location='https://api.whatsapp.example/send'">Whatsapp</a><a href="#" onclick="document.querySelector('main').textContent='Mensagens internas'">Mensagens</a></nav><main>Início</main>`,
       '/mutation-login': modern.replace('/modern-home','/mutation-home'),
       '/mutation-home': `<nav><a href="#" onclick="fetch('/opaque-write',{method:'POST',body:'registro=1'}).catch(()=>{});document.querySelector('main').textContent='Consulta aberta'">Consulta</a></nav><main>Início</main>`,
       '/post-read-login': modern.replace('/modern-home','/post-read-home'),
@@ -856,6 +858,18 @@ test('404 de XHR auxiliar não vira aviso e permanece auditável no diagnóstico
   assert.ok(!JSON.stringify(diagnostic).includes('nao-registrar'));
 });
 
+test('item de menu que abre outro site não sai do sistema nem vira captura', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'documentador-external-'));
+  const result = await scan({ credentials: credentials('/external-login'), artifactsRoot: root, log() {}, loginTimeoutMs: 5000, interfaceTimeoutMs: 5000 });
+  const manifest = JSON.parse(fs.readFileSync(path.join(result.out, 'scan-manifest.json')));
+  assert.equal(result.errors, 0);
+  assert.equal(manifest.warnings.length, 0);
+  assert.ok(!manifest.records.some(record => record.label.includes('Whatsapp')));
+  assert.ok(manifest.records.some(record => record.text.includes('Mensagens internas')));
+  const notice = manifest.notices.find(item => item.code === 'EXTERNAL_LINK');
+  assert.match(notice.message, /api.whatsapp.example/);
+});
+
 test('modo somente leitura permite POST neutro da navegação e bloqueia ações perigosas', async () => {
   readPosts = 0;
   const start = requests.length;
@@ -944,4 +958,35 @@ test('Novo que navega por GET não deixa a aba principal em erro nem contamina o
     fs.rmSync(root, { recursive: true, force: true });
     await new Promise(resolve => demo.close(resolve));
   }
+});
+
+test('etapas só com ícone que alternam painéis ocultos são capturadas como abas', async () => {
+  const page = await newPage();
+  await page.setContent(`<main><h1>BI - Operacional</h1><div class="stepper">
+    <a href="#" class="step active" title="Resumo" onclick="show(0,this)">●</a>
+    <a href="#" class="step" title="Vidas por plano" onclick="show(1,this)">●</a>
+    <a href="#" class="step" title="Motivos de exclusão" onclick="show(2,this)">●</a></div>
+    <section class="painel"><h2>Vidas por operadora</h2><canvas width="300" height="150"></canvas></section>
+    <section class="painel" style="display:none"><h2>Vidas por plano</h2><canvas width="500" height="200"></canvas></section>
+    <section class="painel" style="display:none"><h2>Motivos de exclusão</h2><table><tr><td>Motivo</td></tr></table></section></main>
+    <script>function show(i,el){event.preventDefault();document.querySelectorAll('.painel').forEach((p,n)=>p.style.display=n===i?'':'none');document.querySelectorAll('.step').forEach(s=>s.classList.toggle('active',s===el))}</script>`);
+  const captured = [], failures = [];
+  await exploreContent(page, ['BI', 'Operacional'], {
+    capture: async parts => captured.push(parts.at(-1)),
+    report: async (label, error) => failures.push(`${label}: ${error.code}`), restore: async () => {},
+  });
+  assert.deepEqual(failures, []);
+  assert.deepEqual(captured, ['Vidas por plano', 'Motivos de exclusão']);
+});
+
+test('carregamento preso após HTTP 404 da própria ação falha rápido e de forma recuperável', async () => {
+  const page = await newPage();
+  await page.setContent('<main>Início</main><div class="blockUI blockOverlay" style="position:fixed;inset:0;background:#0003"></div>');
+  const failure = Object.assign(new Error('O servidor retornou HTTP 404 ao abrir /resgate.jsp.'), { code: 'HTTP_404' });
+  const started = Date.now();
+  await assert.rejects(waitForInterface(page, { timeout: 30000, stalledMs: 1500, stalledFailureCheck: target => target === page ? failure : null }),
+    error => error.code === 'HTTP_404' && error.recoverable === true && /presa no carregamento/.test(error.message));
+  assert.ok(Date.now() - started < 6000, 'esperou o prazo inteiro');
+  // Sem falha HTTP, um carregamento lento continua esperando até o prazo normal.
+  await assert.rejects(waitForInterface(page, { timeout: 2500, stalledMs: 500, stalledFailureCheck: () => null }), error => error.code === 'UI_BLOCKED');
 });

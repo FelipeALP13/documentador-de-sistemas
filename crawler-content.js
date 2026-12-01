@@ -10,14 +10,33 @@ async function pageSignature(page) {
   const data = [];
   for (const frame of page.frames()) data.push(await frame.evaluate(() => {
     const root=document.querySelector('main,[role="main"],#content,#conteudo,.main-content,.content')||document.body;
+    const excluded='nav,header,aside,footer,[role="navigation"],.navbar,.sidebar,[id*="menu" i],[class*="menu" i],script,style';
     const copy=root?.cloneNode(true);
-    if(root===document.body)copy?.querySelectorAll('nav,header,aside,footer,[role="navigation"],.navbar,.sidebar,[id*="menu" i],[class*="menu" i],script,style').forEach(element=>element.remove());
+    if(root===document.body)copy?.querySelectorAll(excluded).forEach(element=>element.remove());
+    // Abas e etapas (steppers) costumam manter todos os painéis no DOM e só
+    // alternar a visibilidade; o texto completo não muda. Considere também o
+    // texto e os gráficos/tabelas efetivamente visíveis.
+    const shown=element=>typeof element.checkVisibility==='function'?element.checkVisibility({visibilityProperty:true,opacityProperty:true}):!!element.getClientRects().length;
+    const outside=element=>root!==document.body||!element.closest(excluded);
+    const visibleText=[];
+    if(root){
+      const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+      while(walker.nextNode()&&visibleText.length<4000){
+        const parent=walker.currentNode.parentElement,value=walker.currentNode.textContent.trim();
+        if(value&&parent&&outside(parent)&&shown(parent))visibleText.push(value);
+      }
+    }
+    const media=root?[...root.querySelectorAll('canvas,svg,table,img,iframe')].filter(element=>outside(element)&&shown(element)).slice(0,200).map(element=>{
+      const rect=element.getBoundingClientRect();
+      return [element.tagName,Math.round(rect.left),Math.round(rect.top),Math.round(rect.width),Math.round(rect.height)];
+    }).filter(item=>item[3]*item[4]>=400):[];
     return {
-    url: location.hash.length>1?location.href:location.href.split('#')[0], text: copy?.textContent || '',
+    url: location.hash.length>1?location.href:location.href.split('#')[0], text: copy?.textContent || '', visibleText, media,
     fields: [...root.querySelectorAll('input,select,textarea,[role="dialog"]')].filter(el => el.getClientRects().length)
       .map(el => [el.tagName, el.getAttribute('type'), el.getAttribute('name')]),
-    selected: [...root.querySelectorAll('[role="tab"][aria-selected="true"],.nav-tabs .active,.nav-pills .active,.tabs .active,.steps .active,.stepper .active')]
-      .filter(el => el.getClientRects().length).map(el => (el.innerText || el.textContent || '').trim()),
+    selected: [...root.querySelectorAll('[role="tab"][aria-selected="true"],.nav-tabs .active,.nav-pills .active,.tabs .active,.steps .active,.stepper .active,.wizard .active,.wizard-steps .active,[class*="step" i].active,[class*="step" i] .active,[class*="step" i] .current')]
+      // Etapas só com ícone não têm texto: a posição identifica qual está ativa.
+      .filter(el => el.getClientRects().length).map(el => [(el.innerText || el.textContent || '').trim(), Math.round(el.getBoundingClientRect().left)]),
   }}).catch(() => null));
   // Keep only a digest in memory; never persist field values or this DOM data.
   return require('node:crypto').createHash('sha256').update(JSON.stringify(data)).digest('hex');

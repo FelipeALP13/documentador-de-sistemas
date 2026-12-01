@@ -8,7 +8,7 @@ const {walkMenus}=require('./crawler-navigation');
 const {exploreContent,pageSignature}=require('./crawler-content');
 const {attachNetworkMonitor}=require('./crawler-network');
 const {takeUsableScreenshot}=require('./crawler-image');
-const informationalDiagnosticCodes=new Set(['SCREEN_NOT_OPENED','FORM_NOT_OPENED','TAB_NOT_OPENED','SCREEN_DUPLICATE']);
+const informationalDiagnosticCodes=new Set(['SCREEN_NOT_OPENED','FORM_NOT_OPENED','TAB_NOT_OPENED','SCREEN_DUPLICATE','EXTERNAL_LINK']);
 function slug(s){return s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/gi,'_').replace(/^_|_$/g,'').slice(0,65)||'sem_nome'}
 function browserLaunchOptions(options={}){
  const visible=options.headless===false;
@@ -43,7 +43,7 @@ async function main(options={}){
  const redact=ui.redactor(secrets);
  function flush(menu){fs.writeFileSync(path.join(out,'scan-manifest.json'),JSON.stringify({run,startedAt:run,finishedAt:status==='running'?null:new Date().toISOString(),status,traversal,menu:menu.map(m=>({name:m.name,parentNames:m.parentNames||[],framePath:m.framePath})),records,errors,warnings,notices},(key,value)=>['image','duplicateOf','diagnostic','sha256','run','startedAt','finishedAt'].includes(key)?value:typeof value==='string'?redact(value):value,2))}
  fs.mkdirSync(out,{recursive:true});
- let browser,context,page,network,readOnly=false,authNavigation=null,allowAuthReplay=false,authenticatedUrl='',readActionDepth=0;
+ let browser,context,page,network,readOnly=false,authNavigation=null,allowAuthReplay=false,authenticatedUrl='',readActionDepth=0,externalNavigation='';
  let menu=[];
  const withReadAction=async action=>{
   readActionDepth++;
@@ -70,7 +70,10 @@ async function main(options={}){
   }
   return false;
  };
- const interfaceOptions={timeout:options.interfaceTimeoutMs||30000,allowBlocked:true,failureCheck:()=>network?.failure({documentOnly:true}),onNotice:message=>{notices.push({message});log(message)}};
+ const interfaceOptions={timeout:options.interfaceTimeoutMs||30000,allowBlocked:true,failureCheck:()=>network?.failure({documentOnly:true}),stalledFailureCheck:target=>target===page?network?.failure():null,stalledMs:options.stalledLoaderMs||10000,onNotice:message=>{notices.push({message});log(message)}};
+ const hostOf=url=>{try{return new URL(url).host}catch{return 'endereço externo'}};
+ const systemOrigin=url=>{try{const origin=new URL(url).origin;return [env.SISTEMA_URL,authenticatedUrl].some(base=>{try{return new URL(base).origin===origin}catch{return false}})||/^(?:about|data|blob|chrome-error):/i.test(url)}catch{return true}};
+ const isMainFrame=request=>{try{return !request.frame().parentFrame()}catch{return false}};
  const handleRequest=route=>{
   const settle=promise=>promise.catch(error=>{if(!/Route is already handled/i.test(error.message))throw error});
   const request=route.request(),method=request.method().toUpperCase();
@@ -86,6 +89,13 @@ async function main(options={}){
   const scopedReadPost=readActionDepth>0&&method==='POST'&&!destructiveNavigation;
   const blocked=['PUT','PATCH','DELETE'].includes(method)||(readOnly&&!authReplay&&((mutationMethod&&!scopedReadPost)||destructiveNavigation));
   if(blocked){notices.push({message:'Uma tentativa de alteração foi bloqueada pelo modo somente leitura.'});return settle(route.abort('aborted'))}
+  // Um item de menu pode abrir outro site (WhatsApp, ajuda, redes sociais).
+  // Ele não faz parte do sistema documentado: a navegação é cancelada sem
+  // trocar de página e o item é registrado como link externo.
+  if(readOnly&&request.isNavigationRequest()&&!authReplay&&isMainFrame(request)&&!systemOrigin(request.url())){
+   externalNavigation=hostOf(request.url());
+   return settle(route.fulfill({status:204,body:''}));
+  }
   return settle(route.continue());
  };
  const createContextPage=async()=>{
@@ -189,7 +199,10 @@ async function main(options={}){
     const frame=ui.resolveFrame(page,entry.framePath);
     const href=String(entry.href||'').trim();
     const alreadyAtTarget=!!frame&&href&&!/^(?:#|javascript:|mailto:|tel:)/i.test(href)&&new URL(href,frame.url()).href.split('#')[0]===frame.url().split('#')[0];
-    network.reset(label);await ui.openMenu(page,entry,interfaceOptions);
+    network.reset(label);externalNavigation='';
+    const external=()=>externalNavigation&&Object.assign(new Error(`O item abre um site externo (${externalNavigation}); ele não faz parte do sistema e não foi capturado.`),{code:'EXTERNAL_LINK',recoverable:true});
+    try{await ui.openMenu(page,entry,interfaceOptions)}catch(error){throw external()||error}
+    if(external())throw external();
     if(await ui.findLogin(page,{strict:true}))throw Object.assign(new Error('A sessão retornou à tela de login.'),{code:'SESSION_EXPIRED'});
     return {changed:alreadyVisible||alreadyAtTarget||(await pageSignature(page))!==before};
    }),

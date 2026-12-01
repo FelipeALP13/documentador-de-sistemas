@@ -112,6 +112,8 @@ before(async () => {
       '/http-login': modern.replace('/modern-home','/http-home'),
       '/http-home': `<nav><a href="#" onclick="fetch('/missing.jsp?token=nao-registrar')">Solicitado</a><a href="/http-good">Consulta</a></nav><main>Início</main>`,
       '/http-good': `<main>Consulta disponível</main>`,
+      '/flyout-login': modern.replace('/modern-home','/flyout-home'),
+      '/flyout-home': `<div class="nav"><a href="#" onclick="document.querySelector('.pagina').innerHTML='<h1>Modelos Excel</h1><p>Lista de modelos</p>'">Modelos Excel</a><a href="#" onclick="document.getElementById('sub').hidden=false">Aplicativo</a><ul id="sub" role="menu" hidden><li><a href="#" onclick="document.querySelector('.pagina').innerHTML='<h1>Banner do Associado</h1>'">Banner</a></li></ul></div><div class="pagina">Início</div>`,
       '/late-screen-login': modern.replace('/modern-home','/late-screen-home'),
       '/late-screen-home': `<nav><a href="#" onclick="setTimeout(()=>document.querySelector('main').innerHTML='<h1>Filtro Financeiro</h1>',1500)">Financeiro</a></nav><main>Início</main>`,
       '/external-login': modern.replace('/modern-home','/external-home'),
@@ -858,6 +860,16 @@ test('404 de XHR auxiliar não vira aviso e permanece auditável no diagnóstico
   assert.equal(diagnostic.code, 'SCREEN_NOT_OPENED');
   assert.equal(diagnostic.network[0].status, 404);
   assert.ok(!JSON.stringify(diagnostic).includes('nao-registrar'));
+});
+
+test('grupo que só abre um submenu não vira captura da tela anterior', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'documentador-flyout-'));
+  const result = await scan({ credentials: credentials('/flyout-login'), artifactsRoot: root, log() {}, loginTimeoutMs: 5000, interfaceTimeoutMs: 5000, lateScreenMs: 1500 });
+  const manifest = JSON.parse(fs.readFileSync(path.join(result.out, 'scan-manifest.json')));
+  const labels = manifest.records.map(record => record.label);
+  assert.ok(labels.includes('Modelos Excel'));
+  assert.ok(labels.some(label => label.endsWith('Banner')), labels.join(' | '));
+  assert.ok(!labels.includes('Aplicativo'), `o grupo foi capturado: ${labels.join(' | ')}`);
 });
 
 test('tela que troca o conteúdo depois da interface pronta ainda é capturada', async () => {

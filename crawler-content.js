@@ -10,14 +10,17 @@ async function pageSignature(page) {
   const data = [];
   for (const frame of page.frames()) data.push(await frame.evaluate(() => {
     const root=document.querySelector('main,[role="main"],#content,#conteudo,.main-content,.content')||document.body;
-    const excluded='nav,header,aside,footer,[role="navigation"],.navbar,.sidebar,[id*="menu" i],[class*="menu" i],script,style';
+    // Os mesmos contêineres que a descoberta de menus trata como navegação:
+    // abrir um submenu (flyout) não pode parecer conteúdo novo.
+    const excluded='nav,header,aside,footer,[role="navigation"],[role="menu"],[role="menubar"],.navbar,.sidebar,[id*="menu" i],[class*="menu" i],[id*="nav" i],[class~="nav" i],[class*="navbar" i],[class*="navigation" i],[class*="sidebar" i],script,style';
     const copy=root?.cloneNode(true);
     if(root===document.body)copy?.querySelectorAll(excluded).forEach(element=>element.remove());
     // Abas e etapas (steppers) costumam manter todos os painéis no DOM e só
     // alternar a visibilidade; o texto completo não muda. Considere também o
     // texto e os gráficos/tabelas efetivamente visíveis.
     const shown=element=>typeof element.checkVisibility==='function'?element.checkVisibility({visibilityProperty:true,opacityProperty:true}):!!element.getClientRects().length;
-    const outside=element=>root!==document.body||!element.closest(excluded);
+    // Dentro de um contêiner de conteúdo, ignore só a navegação que está nele.
+    const outside=element=>{const nav=element.closest(excluded);return !nav||(root!==document.body&&!root.contains(nav))||nav===root};
     const visibleText=[];
     if(root){
       const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);

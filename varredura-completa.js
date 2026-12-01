@@ -204,7 +204,16 @@ async function main(options={}){
     try{await ui.openMenu(page,entry,interfaceOptions)}catch(error){throw external()||error}
     if(external())throw external();
     if(await ui.findLogin(page,{strict:true}))throw Object.assign(new Error('A sessão retornou à tela de login.'),{code:'SESSION_EXPIRED'});
-    return {changed:alreadyVisible||alreadyAtTarget||(await pageSignature(page))!==before};
+    if(alreadyVisible||alreadyAtTarget)return {changed:true};
+    // Algumas telas JSP só trocam o conteúdo depois que a interface já parece
+    // pronta (requisição disparada por timer). Aguarde um pouco antes de
+    // concluir que o item não abriu nada.
+    const lateDeadline=Date.now()+(options.lateScreenMs??4000);
+    for(;;){
+     if((await pageSignature(page))!==before){await waitForInterface(page,interfaceOptions);return {changed:true}}
+     if(Date.now()>=lateDeadline)return {changed:false};
+     await new Promise(resolve=>setTimeout(resolve,250));
+    }
    }),
    recover,report,onQueue:()=>flush(menu),onWarning:message=>{warnings.push(message);log(message)},
    onRetry:entry=>{const message=redact(`Nova tentativa de navegação: ${[...entry.parentNames||[],entry.name].join(' > ')}`);notices.push({message});log(message)},

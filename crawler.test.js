@@ -112,6 +112,8 @@ before(async () => {
       '/http-login': modern.replace('/modern-home','/http-home'),
       '/http-home': `<nav><a href="#" onclick="fetch('/missing.jsp?token=nao-registrar')">Solicitado</a><a href="/http-good">Consulta</a></nav><main>Início</main>`,
       '/http-good': `<main>Consulta disponível</main>`,
+      '/late-screen-login': modern.replace('/modern-home','/late-screen-home'),
+      '/late-screen-home': `<nav><a href="#" onclick="setTimeout(()=>document.querySelector('main').innerHTML='<h1>Filtro Financeiro</h1>',1500)">Financeiro</a></nav><main>Início</main>`,
       '/external-login': modern.replace('/modern-home','/external-home'),
       '/external-home': `<nav><a href="#" onclick="location='https://api.whatsapp.example/send'">Whatsapp</a><a href="#" onclick="document.querySelector('main').textContent='Mensagens internas'">Mensagens</a></nav><main>Início</main>`,
       '/mutation-login': modern.replace('/modern-home','/mutation-home'),
@@ -856,6 +858,14 @@ test('404 de XHR auxiliar não vira aviso e permanece auditável no diagnóstico
   assert.equal(diagnostic.code, 'SCREEN_NOT_OPENED');
   assert.equal(diagnostic.network[0].status, 404);
   assert.ok(!JSON.stringify(diagnostic).includes('nao-registrar'));
+});
+
+test('tela que troca o conteúdo depois da interface pronta ainda é capturada', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'documentador-late-screen-'));
+  const result = await scan({ credentials: credentials('/late-screen-login'), artifactsRoot: root, log() {}, loginTimeoutMs: 5000, interfaceTimeoutMs: 5000 });
+  const manifest = JSON.parse(fs.readFileSync(path.join(result.out, 'scan-manifest.json')));
+  assert.ok(manifest.records.some(record => record.text.includes('Filtro Financeiro')));
+  assert.ok(!manifest.notices.some(item => item.code === 'SCREEN_NOT_OPENED'));
 });
 
 test('item de menu que abre outro site não sai do sistema nem vira captura', async () => {

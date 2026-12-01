@@ -45,6 +45,20 @@ async function pageSignature(page) {
   return require('node:crypto').createHash('sha256').update(JSON.stringify(data)).digest('hex');
 }
 
+// Which page is on screen: frame addresses and visible headings outside the
+// navigation. Closing a popup or a dropdown does not change it.
+async function pageIdentity(page) {
+  const data = [];
+  for (const frame of page.frames()) data.push(await frame.evaluate(() => {
+    const excluded='nav,header,aside,footer,[role="navigation"],[role="menu"],[role="menubar"],.navbar,.sidebar,[id*="menu" i],[class*="menu" i],[id*="nav" i],[class~="nav" i],[class*="navbar" i],[class*="navigation" i],[class*="sidebar" i]';
+    const shown=element=>!!element.getClientRects().length&&getComputedStyle(element).visibility!=='hidden';
+    const headings=[...document.querySelectorAll('h1,h2,[role="heading"]')].filter(element=>shown(element)&&!element.closest(excluded))
+      .slice(0,5).map(element=>(element.innerText||element.textContent||'').replace(/s+/g,' ').trim());
+    return [location.hash.length>1?location.href:location.href.split('#')[0],document.title,headings];
+  }).catch(() => null));
+  return JSON.stringify(data);
+}
+
 async function controls(page, kind) {
   const result = [];
   for (const frame of page.frames()) {
@@ -74,7 +88,12 @@ async function controls(page, kind) {
           const fragmentTarget=/^#[A-Za-z][\w:.-]*$/.test(href)&&document.querySelector(href);
           const pager=/^(?:proximo|próximo|anterior|next|previous|avançar|voltar)$/i.test(caption.replace(/\s+/g,' ').trim())
             ||!!el.closest('.pagination,.pager,[aria-label*="pagina" i],[aria-label*="pagination" i]');
-          const tab=!pager&&(el.matches('[role="tab"],[data-toggle="tab"],[data-bs-toggle="tab"],.nav-tabs a,.nav-pills a,[data-tab],[data-view],[data-panel]')||!!tabContainer||!!fragmentTarget||el.hasAttribute('aria-controls')||el.hasAttribute('data-target')||el.hasAttribute('data-bs-target'));
+          // Selects, comboboxes and dropdown buttons open a popup list over the
+          // same screen; they are form fields, not tabs.
+          const controlled=el.getAttribute('aria-controls')&&document.getElementById(el.getAttribute('aria-controls'));
+          const popup=el.matches('[role="combobox"],[aria-haspopup]:not([aria-haspopup="false"])')||!!el.closest('[role="combobox"]')
+            ||!!controlled?.matches?.('[role="listbox"],[role="menu"],[role="dialog"],[role="tree"],[role="grid"]');
+          const tab=!pager&&!popup&&(el.matches('[role="tab"],[data-toggle="tab"],[data-bs-toggle="tab"],.nav-tabs a,.nav-pills a,[data-tab],[data-view],[data-panel]')||!!tabContainer||!!fragmentTarget||el.hasAttribute('aria-controls')||el.hasAttribute('data-target')||el.hasAttribute('data-bs-target'));
           return ({
           selector: selector(el),
           // Only static button captions; never read text/password input values.
@@ -82,7 +101,7 @@ async function controls(page, kind) {
           submit: !!el.form && ['submit', 'image'].includes(el.type),
           navigation: !!el.closest('nav,aside,[role="navigation"],.sidebar'),
           primaryNavigation: !!el.closest('nav,aside,header,[role="navigation"],.sidebar,[id*="menu" i],[class*="menu" i]'),
-          editor: !!el.closest('.tox,.mce-container,.cke,.ck-editor,[contenteditable="true"]'),
+          editor: !!el.closest('.tox,.mce-container,.cke,.ck-editor,[contenteditable="true"],[role="toolbar"]'),
           tab,
           selected: el.getAttribute('aria-selected') === 'true' || el.classList.contains('active') || el.parentElement?.classList.contains('active'),
           href,
@@ -271,4 +290,4 @@ async function exploreContent(page, parts, { capture, report, restore, interface
   await screens(parts, []);
 }
 
-module.exports = { exploreContent, controls, activate, pageSignature, transientLoaderNavigation };
+module.exports = { pageIdentity, exploreContent, controls, activate, pageSignature, transientLoaderNavigation };

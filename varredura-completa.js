@@ -5,7 +5,7 @@ const {chromium}=require('playwright');
 const ui=require('./crawler-interface');
 const {waitForInterface}=require('./crawler-ui-state');
 const {walkMenus}=require('./crawler-navigation');
-const {exploreContent,pageSignature}=require('./crawler-content');
+const {exploreContent,pageSignature,pageIdentity}=require('./crawler-content');
 const {attachNetworkMonitor}=require('./crawler-network');
 const {takeUsableScreenshot}=require('./crawler-image');
 const informationalDiagnosticCodes=new Set(['SCREEN_NOT_OPENED','FORM_NOT_OPENED','TAB_NOT_OPENED','SCREEN_DUPLICATE','EXTERNAL_LINK']);
@@ -208,7 +208,7 @@ async function main(options={}){
    maxMenus:options.maxMenus||1000,
    discoverAfterOpen:menuFilter?async()=>[]:discoverMenusSettled,
    open:async entry=>withReadAction(async()=>{
-    const label=[...entry.parentNames||[],entry.name].join(' > '),before=await pageSignature(page),alreadyVisible=await pageShowsLabel(entry.name);
+    const label=[...entry.parentNames||[],entry.name].join(' > '),before=await pageSignature(page),beforeIdentity=await pageIdentity(page),alreadyVisible=await pageShowsLabel(entry.name);
     const frame=ui.resolveFrame(page,entry.framePath);
     const href=String(entry.href||'').trim();
     const alreadyAtTarget=!!frame&&href&&!/^(?:#|javascript:|mailto:|tel:)/i.test(href)&&new URL(href,frame.url()).href.split('#')[0]===frame.url().split('#')[0];
@@ -217,13 +217,14 @@ async function main(options={}){
     try{await ui.openMenu(page,entry,interfaceOptions)}catch(error){throw external()||error}
     if(external())throw external();
     if(await ui.findLogin(page,{strict:true}))throw Object.assign(new Error('A sessão retornou à tela de login.'),{code:'SESSION_EXPIRED'});
-    if(alreadyVisible||alreadyAtTarget)return {changed:true};
+    const navigated=async()=>(await pageIdentity(page))!==beforeIdentity;
+    if(alreadyVisible||alreadyAtTarget)return {changed:true,navigated:await navigated()};
     // Algumas telas JSP só trocam o conteúdo depois que a interface já parece
     // pronta (requisição disparada por timer). Aguarde um pouco antes de
     // concluir que o item não abriu nada.
     const lateDeadline=Date.now()+(options.lateScreenMs??4000);
     for(;;){
-     if((await pageSignature(page))!==before){await waitForInterface(page,interfaceOptions);return {changed:true}}
+     if((await pageSignature(page))!==before){await waitForInterface(page,interfaceOptions);return {changed:true,navigated:await navigated()}}
      if(Date.now()>=lateDeadline)return {changed:false};
      await new Promise(resolve=>setTimeout(resolve,250));
     }

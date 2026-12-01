@@ -177,9 +177,20 @@ async function login(page, credentials, timeout = 30000) {
     }
     const fingerprint = JSON.stringify([page.url(), framePath(form.frame), form.user?.selector, form.password?.selector, form.button?.selector]);
     if (submitted.has(fingerprint)) { await pause(250); continue; }
-    if (form.user) await form.frame.locator(form.user.selector).fill(credentials.SISTEMA_USER, { timeout: 15000 });
+    // After a submit, an SPA can keep the old form mounted (read-only or
+    // detaching) while it routes to the authenticated area. A failed fill in
+    // that window is a transition, not a login failure.
+    const fillTimeout = submitted.size ? Math.min(2000, Math.max(250, deadline - Date.now())) : 15000;
+    try {
+      if (form.user) await form.frame.locator(form.user.selector).fill(credentials.SISTEMA_USER, { timeout: fillTimeout });
+      if (form.password) await form.frame.locator(form.password.selector).fill(credentials.SISTEMA_PASS, { timeout: fillTimeout });
+    } catch (error) {
+      if (!submitted.size || error.name !== 'TimeoutError') throw error;
+      submitted.add(fingerprint);
+      await pause(250);
+      continue;
+    }
     if (form.password) {
-      await form.frame.locator(form.password.selector).fill(credentials.SISTEMA_PASS, { timeout: 15000 });
       usedPassword = true;
       authenticatedSince = 0;
     }

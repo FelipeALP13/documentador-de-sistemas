@@ -74,6 +74,7 @@ before(async () => {
       '/rejected-message': `<title>Acesso negado</title><form><input name="login"><input type="password"><button type="submit">Entrar</button></form><script>document.querySelector('form').onsubmit=event=>{event.preventDefault();const container=document.createElement('div');container.id='dialogContainer';const dialog=document.createElement('div');dialog.className='dialog dialog-error';dialog.textContent='Usuário ou senha inválidos.';const close=document.createElement('button');close.id='dialog-close-button';close.type='submit';close.textContent='Fechar';dialog.append(close);container.append(dialog);document.body.append(container)}</script>`,
       '/unusual': `<form action="/modern-home"><input placeholder="Matrícula"><input type="password"><input type="image" alt="Acessar" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></form>`,
       '/animated-login': `<style>.entering{transform:translateX(200vw);pointer-events:none}</style><form class="entering" action="/modern-home"><input id="animated-user" autocomplete="username"><input id="animated-password" type="password"><button type="submit">Entrar</button></form><script>setTimeout(()=>document.querySelector('form').classList.remove('entering'),650)</script>`,
+      '/spa-transition-login': `<form id="spa"><input id="spa-user" autocomplete="username"><input id="spa-pass" type="password"><button type="submit">Entrar</button></form><script>document.getElementById('spa').onsubmit=event=>{event.preventDefault();history.pushState({},'','/spa-transition-home');for(const input of document.querySelectorAll('input'))input.readOnly=true;setTimeout(()=>{document.body.innerHTML='<nav><a href="#">Visão geral</a></nav><main>Painel</main>'},1500)}</script>`,
       '/covered-login': `<form action="/modern-home"><input autocomplete="username"><input type="password"><button type="submit">Entrar</button></form><div style="position:fixed;inset:0;z-index:10"></div>`,
       '/delayed-menu-login': modern.replace('/modern-home','/delayed-menu-home'),
       '/delayed-menu-home': `<main>Carregando módulos</main><script>setTimeout(()=>{const nav=document.createElement('nav');const link=document.createElement('a');link.href='#';link.textContent='Módulo tardio';link.onclick=()=>document.querySelector('main').textContent='Módulo carregado';nav.append(link);document.body.prepend(nav)},2200)</script>`,
@@ -112,6 +113,18 @@ before(async () => {
       '/http-login': modern.replace('/modern-home','/http-home'),
       '/http-home': `<nav><a href="#" onclick="fetch('/missing.jsp?token=nao-registrar')">Solicitado</a><a href="/http-good">Consulta</a></nav><main>Início</main>`,
       '/http-good': `<main>Consulta disponível</main>`,
+      '/accordion-login': modern.replace('/modern-home','/accordion-home'),
+      '/accordion-home': `<aside class="barra"><div><button type="button" class="menuItem" data-g="op">Operacional</button><div hidden><button type="button" class="menuItem" data-page="Cliente">Cliente</button></div></div><div><button type="button" class="menuItem" data-g="cfg">Configuração</button><div hidden><button type="button" class="menuItem" data-page="Produto">Produto</button></div></div><div><button type="button" class="menuItem" data-page="Mensagem">Mensagem</button></div><div><button type="button" class="menuItem" data-g="rel">Relatórios</button><div hidden><button type="button" class="menuItem" data-page="Internos">Relatórios Internos</button></div></div></aside><main><h1>Início</h1></main><script>
+let ignored=false;const main=document.querySelector('main');
+document.querySelector('aside').addEventListener('click',event=>{const button=event.target.closest('button');if(!button)return;
+ if(button.dataset.g){if(button.dataset.g==='op'&&!ignored){ignored=true;return}button.nextElementSibling.hidden=!button.nextElementSibling.hidden;return}
+ render(button.dataset.page)});
+function render(page){
+ if(page!=='Mensagem'){main.innerHTML='<h1>Tela '+page+'</h1>';return}
+ main.innerHTML='<h1>Mensagem</h1><div id="pop">Sugestões abertas</div><button type="button" aria-haspopup="listbox" aria-controls="lista" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden">Selecionar...</button><ul id="lista" role="listbox" hidden><li>Opção</li></ul><div role="toolbar"><button type="button" aria-controls="fmt" onclick="this.parentElement.nextElementSibling.hidden=false">Estilo do texto</button></div><div id="fmt" hidden>Formatos</div>';
+}
+document.addEventListener('click',event=>{const pop=document.getElementById('pop');if(pop&&!pop.contains(event.target)&&event.target.closest('aside'))pop.remove()},true);
+</script>`,
       '/flyout-login': modern.replace('/modern-home','/flyout-home'),
       '/flyout-home': `<div class="nav"><a href="#" onclick="document.querySelector('.pagina').innerHTML='<h1>Modelos Excel</h1><p>Lista de modelos</p>'">Modelos Excel</a><a href="#" onclick="document.getElementById('sub').hidden=false">Aplicativo</a><ul id="sub" role="menu" hidden><li><a href="#" onclick="document.querySelector('.pagina').innerHTML='<h1>Banner do Associado</h1>'">Banner</a></li></ul></div><div class="pagina">Início</div>`,
       '/late-screen-login': modern.replace('/modern-home','/late-screen-home'),
@@ -188,6 +201,17 @@ test('login aguarda formulário animado ficar realmente acionável', async () =>
     assert.equal((await ui.findLogin(page)).button.selector, 'button[type="submit"]');
     const menus = await ui.login(page, credentials('/animated-login'), 4000);
     assert.ok(menus.some(entry => entry.name === 'Visão geral'));
+  } finally { await page.close(); }
+});
+
+test('login de SPA não falha quando o formulário fica somente leitura durante a transição', async () => {
+  const page = await newPage();
+  try {
+    await page.goto(base + '/spa-transition-login');
+    const started = Date.now();
+    const menus = await ui.login(page, credentials('/spa-transition-login'), 8000);
+    assert.ok(menus.some(entry => entry.name === 'Visão geral'));
+    assert.ok(Date.now() - started < 8000);
   } finally { await page.close(); }
 });
 
@@ -870,6 +894,19 @@ test('grupo que só abre um submenu não vira captura da tela anterior', async (
   assert.ok(labels.includes('Modelos Excel'));
   assert.ok(labels.some(label => label.endsWith('Banner')), labels.join(' | '));
   assert.ok(!labels.includes('Aplicativo'), `o grupo foi capturado: ${labels.join(' | ')}`);
+});
+
+test('menu sanfona com grupos abertos, clique ignorado e campos de seleção', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'documentador-accordion-'));
+  const result = await scan({ credentials: credentials('/accordion-login'), artifactsRoot: root, log() {}, loginTimeoutMs: 5000, interfaceTimeoutMs: 5000, lateScreenMs: 1000 });
+  const manifest = JSON.parse(fs.readFileSync(path.join(result.out, 'scan-manifest.json')));
+  const labels = manifest.records.map(record => record.label);
+  const menu = manifest.menu.map(item => [...item.parentNames, item.name].join(' > '));
+  for (const expected of ['Operacional > Cliente', 'Configuração > Produto', 'Mensagem', 'Relatórios > Relatórios Internos'])
+    assert.ok(labels.includes(expected), `faltou ${expected}: ${labels.join(' | ')}`);
+  assert.ok(!menu.some(label => /^(Mensagem|Relatórios) > (Cliente|Produto)$/.test(label)), menu.join(' | '));
+  assert.ok(!labels.includes('Relatórios'), `grupo capturado: ${labels.join(' | ')}`);
+  assert.ok(!labels.some(label => /Selecionar|Estilo do texto/.test(label)), labels.join(' | '));
 });
 
 test('tela que troca o conteúdo depois da interface pronta ainda é capturada', async () => {

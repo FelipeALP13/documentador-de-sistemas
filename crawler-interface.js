@@ -68,9 +68,16 @@ async function inspect(frame) {
         for (let p = el.parentElement; p && p.tagName !== 'BODY'; p = p.parentElement) {
           const branch = [...p.children].find(child => child !== el && child.contains(el));
           if (!branch) continue; // Sibling menu buttons are peers, never parents.
+          // Accordion: a group button immediately followed by the panel that
+          // holds its sub-items, without ARIA attributes or list markup.
+          const panelTrigger = branch.previousElementSibling;
+          const accordion = panelTrigger && !branch.matches('a,button,[role="menuitem"]')
+            // Only buttons: consecutive links in a menu are peers, not toggles.
+            && panelTrigger.matches('button,[role="button"]')
+            && !panelTrigger.contains(el) ? panelTrigger : null;
           const trigger = [...p.children].find(c => c !== el && c.matches('a,button,[role="menuitem"]')
             && (c.hasAttribute('aria-expanded') || c.hasAttribute('aria-haspopup') || p.matches('li,.grupo')
-              || [...p.children].some(child => child !== el && child.contains(el) && child.matches('ul,[role="menu"]'))));
+              || [...p.children].some(child => child !== el && child.contains(el) && child.matches('ul,[role="menu"]')))) || accordion;
           if (trigger && !trigger.contains(el)) result.unshift(selector(trigger));
         }
         return result;

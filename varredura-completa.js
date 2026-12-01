@@ -164,7 +164,8 @@ async function main(options={}){
    log('Recuperando pela URL de acesso para continuar a varredura.');
    let response=await page.goto(env.SISTEMA_URL,{waitUntil:'domcontentloaded',timeout:30000});
    network?.reset('recuperação pela URL de acesso');
-   if((!response||response.status()<400)&&await resumeCurrent().catch(()=>false))return;
+   // Some SPAs serve their login shell with HTTP 404; judge by what the page shows.
+   if(await resumeCurrent().catch(()=>false))return;
    log('Reiniciando a sessão temporária para recuperar a interface.');
    network?.dispose();network=null;
    await browser.close();
@@ -174,8 +175,11 @@ async function main(options={}){
    readOnly=false;
    try{
     response=await page.goto(env.SISTEMA_URL,{waitUntil:'domcontentloaded',timeout:30000});
-    if(response&&response.status()>=400)throw Object.assign(new Error(`O servidor retornou HTTP ${response.status()} ao abrir ${ui.safeUrl(response.url(),redact)}.`),{code:`HTTP_${response.status()}`});
-    menu=await ui.login(page,env,options.loginTimeoutMs||30000);
+    try{menu=await ui.login(page,env,options.loginTimeoutMs||30000)}
+    catch(error){
+     if(response&&response.status()>=400)throw Object.assign(new Error(`O servidor retornou HTTP ${response.status()} ao abrir ${ui.safeUrl(response.url(),redact)}.`),{code:`HTTP_${response.status()}`});
+     throw error;
+    }
     authenticatedUrl=page.url().split('#')[0];
    }finally{readOnly=true}
    network=attachNetworkMonitor(page,url=>ui.safeUrl(url,redact),recordScriptNotice);

@@ -49,6 +49,16 @@ before(async () => {
       res.end(`<nav><button type="button" onclick="showList()">Cadastros</button></nav><main></main><script>function showList(){document.querySelector('main').innerHTML='<h1>Cadastros</h1><button type="button" onclick="showForm()">Novo cliente</button>'}function showForm(){document.querySelector('main').innerHTML='<h1>Novo cliente</h1><form><input name="nome"><button type="submit">Salvar</button></form>'}showList()</script>`);
       return;
     }
+    if (route === '/spa404-login') {
+      // SPA that serves its login shell with HTTP 404 and still works.
+      res.statusCode = 404;
+      res.end(`<form onsubmit="event.preventDefault();location.replace('/spa404-home')"><input autocomplete="username"><input type="password"><button type="submit">Entrar</button></form><script>if(performance.getEntriesByType('navigation')[0]?.type==='back_forward')location.replace('/sem-menu')</script>`);
+      return;
+    }
+    if (route === '/spa404-home') {
+      res.end(`<nav class="menu"><a href="#" onclick="location.replace('/sem-menu')">Quebra</a><a href="#" onclick="document.querySelector('main').innerHTML='<h1>Tela depois da recuperação</h1>'">Depois</a></nav><main><h1>Início</h1></main><script>if(performance.getEntriesByType('navigation')[0]?.type==='back_forward')location.replace('/sem-menu')</script>`);
+      return;
+    }
     if (route === '/spa-login') {
       spaLoginRequests++;
       res.end(`<form action="/spa-home" method="post"><input autocomplete="username"><input type="password"><button type="submit">Entrar</button></form>`);
@@ -125,6 +135,7 @@ function render(page){
 }
 document.addEventListener('click',event=>{const pop=document.getElementById('pop');if(pop&&!pop.contains(event.target)&&event.target.closest('aside'))pop.remove()},true);
 </script>`,
+      '/accordion-open': `<aside><div><button type="button" class="menuItem">Operacional</button><div><button type="button" class="menuItem">Cliente</button></div></div><div><button type="button" class="menuItem">Relatórios</button><div><button type="button" class="menuItem">Internos</button></div></div><div><button type="button" class="menuItem">Mensagem</button></div></aside><main><h1>Início</h1></main>`,
       '/flyout-login': modern.replace('/modern-home','/flyout-home'),
       '/flyout-home': `<div class="nav"><a href="#" onclick="document.querySelector('.pagina').innerHTML='<h1>Modelos Excel</h1><p>Lista de modelos</p>'">Modelos Excel</a><a href="#" onclick="document.getElementById('sub').hidden=false">Aplicativo</a><ul id="sub" role="menu" hidden><li><a href="#" onclick="document.querySelector('.pagina').innerHTML='<h1>Banner do Associado</h1>'">Banner</a></li></ul></div><div class="pagina">Início</div>`,
       '/late-screen-login': modern.replace('/modern-home','/late-screen-home'),
@@ -907,6 +918,30 @@ test('menu sanfona com grupos abertos, clique ignorado e campos de seleção', a
   assert.ok(!menu.some(label => /^(Mensagem|Relatórios) > (Cliente|Produto)$/.test(label)), menu.join(' | '));
   assert.ok(!labels.includes('Relatórios'), `grupo capturado: ${labels.join(' | ')}`);
   assert.ok(!labels.some(label => /Selecionar|Estilo do texto/.test(label)), labels.join(' | '));
+});
+
+test('subitens em painel logo abaixo do botão do grupo herdam o grupo como pai', async () => {
+  const page = await newPage();
+  try {
+    await page.goto(base + '/accordion-open');
+    const menus = await ui.discoverMenus(page);
+    const path = name => { const item = menus.find(entry => entry.name === name); return item && [...item.parentNames, item.name].join(' > '); };
+    assert.equal(path('Cliente'), 'Operacional > Cliente');
+    assert.equal(path('Internos'), 'Relatórios > Internos');
+    assert.equal(path('Mensagem'), 'Mensagem');
+    assert.equal(path('Relatórios'), 'Relatórios');
+  } finally { await page.close(); }
+});
+
+test('recuperação aceita a página de login de SPA servida com HTTP 404', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'documentador-spa404-'));
+  const logs = [];
+  const result = await scan({ credentials: credentials('/spa404-login'), artifactsRoot: root, log: (...args) => logs.push(args.join(' ')), loginTimeoutMs: 5000, interfaceTimeoutMs: 5000, lateScreenMs: 1000 });
+  const manifest = JSON.parse(fs.readFileSync(path.join(result.out, 'scan-manifest.json')));
+  const labels = manifest.records.map(record => record.label);
+  assert.ok(labels.includes('Depois'), `${labels.join(' | ')} / ${JSON.stringify(manifest.errors)} / ${logs.join(' / ')}`);
+  assert.ok(logs.some(line => /URL de acesso/.test(line)), logs.join(' / '));
+  assert.equal(manifest.errors.length, 0, JSON.stringify(manifest.errors));
 });
 
 test('tela que troca o conteúdo depois da interface pronta ainda é capturada', async () => {

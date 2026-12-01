@@ -10,7 +10,8 @@
     "manual": "node gerar-manual.js",
     "scan": "node varredura-completa.js",
     "desktop:start": "electron .",
-    "desktop:build": "electron-builder --win portable --x64"
+    "desktop:build": "electron-builder --win portable --x64",
+    "diagnostico": "node scripts/diagnostico-requisicoes.js"
   },
   "keywords": [],
   "author": "",

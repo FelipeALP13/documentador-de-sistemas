@@ -41,9 +41,18 @@ async function main(options={}){
  const log=options.log||console.log;
  const secrets=[env.SISTEMA_USER,env.SISTEMA_PASS];
  const redact=ui.redactor(secrets);
- function flush(menu){fs.writeFileSync(path.join(out,'scan-manifest.json'),JSON.stringify({run,startedAt:run,finishedAt:status==='running'?null:new Date().toISOString(),status,traversal,menu:menu.map(m=>({name:m.name,parentNames:m.parentNames||[],framePath:m.framePath})),records,errors,warnings,notices},(key,value)=>['image','duplicateOf','diagnostic','sha256','run','startedAt','finishedAt'].includes(key)?value:typeof value==='string'?redact(value):value,2))}
+ function flush(menu){if(requestLog)fs.writeFileSync(path.join(out,'requisicoes.json'),JSON.stringify(requestLog,null,1));fs.writeFileSync(path.join(out,'scan-manifest.json'),JSON.stringify({run,startedAt:run,finishedAt:status==='running'?null:new Date().toISOString(),status,traversal,menu:menu.map(m=>({name:m.name,parentNames:m.parentNames||[],framePath:m.framePath})),records,errors,warnings,notices},(key,value)=>['image','duplicateOf','diagnostic','sha256','run','startedAt','finishedAt'].includes(key)?value:typeof value==='string'?redact(value):value,2))}
  fs.mkdirSync(out,{recursive:true});
- let browser,context,page,network,readOnly=false,authNavigation=null,allowAuthReplay=false,authenticatedUrl='',readActionDepth=0,externalNavigation='';
+ let browser,context,page,network,readOnly=false,authNavigation=null,allowAuthReplay=false,authenticatedUrl='',readActionDepth=0,externalNavigation='',currentAction='login';
+ // Diagnóstico opcional: método, endereço sem parâmetros e só os NOMES dos
+ // campos enviados (nunca valores), para auditar o que a varredura dispara.
+ const requestLog=options.requestLog?[]:null;
+ const fieldNames=body=>{if(!body)return [];try{return [...new URLSearchParams(body).keys()].slice(0,30)}catch{return []}};
+ const logRequest=(request,decision)=>{
+  if(!requestLog||['image','font','stylesheet','media'].includes(request.resourceType()))return;
+  let address='';try{const url=new URL(request.url());address=url.origin+url.pathname}catch{address='[inválido]'}
+  requestLog.push({at:new Date().toISOString(),action:redact(currentAction),method:request.method(),type:request.resourceType(),navigation:request.isNavigationRequest(),url:redact(address),fields:fieldNames(request.postData()).map(redact),decision,readAction:readActionDepth>0});
+ };
  let menu=[];
  const withReadAction=async action=>{
   readActionDepth++;
@@ -88,14 +97,15 @@ async function main(options={}){
   // requests whose URL or payload describes a destructive action.
   const scopedReadPost=readActionDepth>0&&method==='POST'&&!destructiveNavigation;
   const blocked=['PUT','PATCH','DELETE'].includes(method)||(readOnly&&!authReplay&&((mutationMethod&&!scopedReadPost)||destructiveNavigation));
-  if(blocked){notices.push({message:'Uma tentativa de alteração foi bloqueada pelo modo somente leitura.'});return settle(route.abort('aborted'))}
+  if(blocked){logRequest(request,'bloqueada');notices.push({message:'Uma tentativa de alteração foi bloqueada pelo modo somente leitura.'});return settle(route.abort('aborted'))}
   // Um item de menu pode abrir outro site (WhatsApp, ajuda, redes sociais).
   // Ele não faz parte do sistema documentado: a navegação é cancelada sem
   // trocar de página e o item é registrado como link externo.
   if(readOnly&&request.isNavigationRequest()&&!authReplay&&isMainFrame(request)&&!systemOrigin(request.url())){
-   externalNavigation=hostOf(request.url());
+   externalNavigation=hostOf(request.url());logRequest(request,'externa-cancelada');
    return settle(route.fulfill({status:204,body:''}));
   }
+  logRequest(request,mutationMethod?(scopedReadPost?'liberada-post-leitura':'liberada-autenticacao'):'liberada');
   return settle(route.continue());
  };
  const createContextPage=async()=>{
@@ -191,15 +201,18 @@ async function main(options={}){
    records.push({label,kind,image:rel,duplicateOf:null,heading:metadata.flatMap(m=>m.heading).slice(0,10),tabs:metadata.flatMap(m=>m.tabs),buttons:metadata.flatMap(m=>m.buttons).map(s=>s.trim()).filter(Boolean).slice(0,30),text:redact(metadata.map(m=>m.text).join('\n').slice(0,20000)),sha256:sha});
    flush(menu);log(redact(`[${records.length}] ${label}`));
   }
-  traversal=await walkMenus(page,menu,{
+  const menuFilter=options.menuFilter||null;
+  const queue=menuFilter?menu.filter(item=>menuFilter([...item.parentNames||[],item.name].join(' > '))):menu;
+  if(menuFilter)log('Menus selecionados para o diagnóstico:',queue.length);
+  traversal=await walkMenus(page,queue,{
    maxMenus:options.maxMenus||1000,
-   discoverAfterOpen:discoverMenusSettled,
+   discoverAfterOpen:menuFilter?async()=>[]:discoverMenusSettled,
    open:async entry=>withReadAction(async()=>{
     const label=[...entry.parentNames||[],entry.name].join(' > '),before=await pageSignature(page),alreadyVisible=await pageShowsLabel(entry.name);
     const frame=ui.resolveFrame(page,entry.framePath);
     const href=String(entry.href||'').trim();
     const alreadyAtTarget=!!frame&&href&&!/^(?:#|javascript:|mailto:|tel:)/i.test(href)&&new URL(href,frame.url()).href.split('#')[0]===frame.url().split('#')[0];
-    network.reset(label);externalNavigation='';
+    network.reset(label);externalNavigation='';currentAction=`menu: ${label}`;
     const external=()=>externalNavigation&&Object.assign(new Error(`O item abre um site externo (${externalNavigation}); ele não faz parte do sistema e não foi capturado.`),{code:'EXTERNAL_LINK',recoverable:true});
     try{await ui.openMenu(page,entry,interfaceOptions)}catch(error){throw external()||error}
     if(external())throw external();
@@ -220,7 +233,7 @@ async function main(options={}){
    visit:async entry=>{
     const parts=entry.parentNames?.length?[...entry.parentNames,entry.name]:[entry.name];
     await capture(parts,'geral');
-   await exploreContent(page,parts,{capture,report,interfaceOptions,runReadAction:withReadAction,onAction:label=>network.reset(label),isKnownScreen:name=>menu.some(item=>item.name===name),restore:async()=>{
+   await exploreContent(page,parts,{capture,report,interfaceOptions,runReadAction:withReadAction,onAction:label=>{network.reset(label);currentAction=`conteúdo: ${label}`},isKnownScreen:name=>menu.some(item=>item.name===name),restore:async()=>{
      const findCurrent=async()=>(await ui.discoverMenus(page)).find(item=>item.name===entry.name&&JSON.stringify(item.parentNames)===JSON.stringify(entry.parentNames)&&JSON.stringify(item.framePath)===JSON.stringify(entry.framePath)&&(!entry.virtual||page.url().split('#')[0]===authenticatedUrl));
      network.reset(`retorno para ${parts.join(' > ')}`);
      let current=await findCurrent();

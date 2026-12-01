@@ -880,6 +880,23 @@ test('item de menu que abre outro site não sai do sistema nem vira captura', as
   assert.match(notice.message, /api.whatsapp.example/);
 });
 
+test('diagnóstico registra só método, endereço e nomes de campos do menu filtrado', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'documentador-request-log-'));
+  const result = await scan({ credentials: credentials('/post-read-login'), artifactsRoot: root, log() {}, loginTimeoutMs: 5000,
+    requestLog: true, menuFilter: label => label.endsWith('Clientes') });
+  const manifest = JSON.parse(fs.readFileSync(path.join(result.out, 'scan-manifest.json')));
+  const log = JSON.parse(fs.readFileSync(path.join(result.out, 'requisicoes.json'), 'utf8'));
+  assert.deepEqual(manifest.records.map(record => record.label), ['Clientes']);
+  const read = log.find(item => item.url.endsWith('/read-screen'));
+  assert.equal(read.method, 'POST');
+  assert.deepEqual(read.fields, ['tela']);
+  assert.equal(read.decision, 'liberada-post-leitura');
+  assert.match(read.action, /^menu: Clientes/);
+  assert.ok(!log.some(item => item.url.endsWith('/save-record')), 'o menu fora do filtro não pode ser aberto');
+  const text = JSON.stringify(log);
+  assert.ok(!text.includes('secreta') && !text.includes('usuario-teste') && !text.includes('clientes"'), 'sem valores ou credenciais');
+});
+
 test('modo somente leitura permite POST neutro da navegação e bloqueia ações perigosas', async () => {
   readPosts = 0;
   const start = requests.length;
